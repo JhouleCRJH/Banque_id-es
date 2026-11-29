@@ -39,3 +39,13 @@ Le filtre Proofpoint de la messagerie bloquait les courriels de connexion. La co
 - Thème sombre : le pourcentage d'avancement (fiche et Atelier) prend une couleur claire selon l'étape.
 - Téléphone : les 4 boutons d'étape de l'avancement passent sur 2 rangées.
 Ordre après une régénération : `build.py`, `patch_v2.py`, `patch_plier.py`, puis `patch_pwa.py`.
+
+## Sécurité maximale et double authentification (2026-11-29, cloud.js v8)
+- **Double authentification obligatoire** (application d'authentification, code à 6 chiffres) : à la première connexion,
+  l'application affiche un code QR à numériser (Google/Microsoft Authenticator, 1Password, app Mots de passe de l'iPhone),
+  puis demande le code à chaque nouvelle connexion. La base refuse les données tant que la session n'a pas passé ce code
+  (règles « restrictives » `aal2` sur toutes les tables et sur les photos).
+- Téléphone perdu : un administrateur efface le facteur dans Supabase (`delete from auth.mfa_factors where user_id = …`),
+  la personne refait le code QR à la connexion suivante.
+- Mot de passe : 12 caractères ou plus, mots de passe divulgués refusés.
+- Le code par courriel ne crée plus de compte (`shouldCreateUser: false`) : seuls les comptes déjà créés peuvent se connecter.
