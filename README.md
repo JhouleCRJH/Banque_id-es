@@ -40,7 +40,7 @@ Le filtre Proofpoint de la messagerie bloquait les courriels de connexion. La co
 - Téléphone : les 4 boutons d'étape de l'avancement passent sur 2 rangées.
 Ordre après une régénération : `build.py`, `patch_v2.py`, `patch_plier.py`, puis `patch_pwa.py`.
 
-## Sécurité maximale et double authentification (2026-11-29, cloud.js v8)
+## Sécurité maximale et double authentification (2026-11-29, cloud.js v8-v9)
 - **Double authentification obligatoire** (application d'authentification, code à 6 chiffres) : à la première connexion,
   l'application affiche un code QR à numériser (Google/Microsoft Authenticator, 1Password, app Mots de passe de l'iPhone),
   puis demande le code à chaque nouvelle connexion. La base refuse les données tant que la session n'a pas passé ce code
