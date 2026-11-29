@@ -659,7 +659,7 @@
     function fini() {
       sb.auth.getSession().then(function (r) { suite((r.data && r.data.session) || session); }, echec);
     }
-    function champCode(factorId, libelle, ecran) {
+    function champCode(factorId, libelle, ecran, siPerdu) {
       var inp = el("input", { "class": "jhc-in", inputmode: "numeric", pattern: "[0-9]*", maxlength: "6", placeholder: "Code à 6 chiffres", autocomplete: "one-time-code", style: "font-size:22px;letter-spacing:6px;text-align:center" });
       var err = el("div", { "class": "jhc-err" });
       var btn = el("button", { "class": "jhc-btn", texte: libelle });
@@ -669,6 +669,10 @@
         btn.disabled = true; err.textContent = "";
         sb.auth.mfa.challengeAndVerify({ factorId: factorId, code: code }).then(function (r) {
           btn.disabled = false;
+          if (r.error && siPerdu && /not_found|not found/i.test((r.error.code || "") + " " + (r.error.message || ""))) {
+            // L'inscription affichée a été remplacée (page rouverte ailleurs) : on en refait une propre.
+            siPerdu(); return;
+          }
           if (r.error) { inp.value = ""; err.textContent = /invalid|expired/i.test(r.error.message || "") ? "Code incorrect ou expiré. Entrez le code affiché maintenant." : traduireErreur(r.error); return; }
           fini();
         }, function (e) { btn.disabled = false; err.textContent = traduireErreur(e); });
@@ -679,10 +683,12 @@
       monter(ecran.concat([inp, err, btn, " ", boutonQuitter()]));
       setTimeout(function () { inp.focus(); }, 50);
     }
-    function inscrire(anciens) {
+    var nom = "";
+    function inscrire(anciens, remplace) {
       // Retirer les inscriptions commencées mais jamais confirmées, sinon Supabase refuse d'en créer une autre.
       Promise.all(anciens.map(function (f) { return sb.auth.mfa.unenroll({ factorId: f.id }); })).then(function () {
-        return sb.auth.mfa.enroll({ factorType: "totp", friendlyName: "Banque d'idées " + new Date().toISOString().slice(0, 16) });
+        nom = "Banque d'idées " + new Date().toLocaleString("fr-CA", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+        return sb.auth.mfa.enroll({ factorType: "totp", friendlyName: nom, issuer: nom });
       }).then(function (r) {
         if (r.error) return echec(r.error);
         var t = r.data.totp || {};
@@ -692,11 +698,15 @@
         var cle = el("p", { style: "font-size:12px;text-align:center;word-break:break-all;margin:0 0 12px" }, ["Ou entrez cette clé à la main : ", el("code", { texte: t.secret || "" })]);
         champCode(r.data.id, "Activer la double authentification", [
           el("h1", { texte: "Activez la double authentification" }),
+          remplace ? el("p", { style: "color:#d93848;font-weight:600", texte: "Le code QR précédent n'est plus valide (la page a été rouverte ailleurs). Supprimez l'ancienne entrée « Banque d'idées » de votre application et numérisez celui-ci." }) : null,
           el("p", { texte: "Pour protéger vos idées, chaque connexion demande maintenant un code de votre téléphone. Numérisez ce code QR avec une application d'authentification (Google Authenticator, Microsoft Authenticator, 1Password ou l'app Mots de passe de l'iPhone), puis entrez le code à 6 chiffres qu'elle affiche." }),
+          el("p", { style: "font-size:13px" }, ["Entrez le code de l'entrée ", el("b", { texte: nom }), ". Gardez cette page ouverte jusqu'à la fin : la rouvrir ailleurs crée un nouveau code QR."]),
           img, lien, cle
-        ]);
+        ], recommencer);
       }, echec);
     }
+    function recommencer() { demarrer(true); }
+    function demarrer(remplace) {
     sb.auth.mfa.getAuthenticatorAssuranceLevel().then(function (r) {
       if (r.error) return echec(r.error);
       if (r.data.currentLevel === "aal2") return suite(session);
@@ -708,12 +718,14 @@
           champCode(actif.id, "Me connecter", [
             el("h1", { texte: "Code de vérification" }),
             el("p", { texte: "Ouvrez votre application d'authentification et entrez le code à 6 chiffres de « Banque d'idées »." })
-          ]);
+          ], recommencer);
         } else {
-          inscrire(tous.filter(function (x) { return x.factor_type === "totp" && x.status !== "verified"; }));
+          inscrire(tous.filter(function (x) { return x.factor_type === "totp" && x.status !== "verified"; }), remplace);
         }
       });
     }, echec);
+    }
+    demarrer(false);
   }
 
   /* ---------- démarrage ---------- */
