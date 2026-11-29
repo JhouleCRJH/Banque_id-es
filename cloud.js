@@ -69,12 +69,12 @@
     var form = el("form");
     var inpU = el("input", { "class": "jhc-in", type: "email", name: "email", autocomplete: "username", readonly: "readonly", style: "background:#f1f5f9;color:#64748b" });
     inpU.value = courriel;
-    var inpM = el("input", { "class": "jhc-in", type: "password", name: "new-password", placeholder: "Nouveau mot de passe (8 caractères ou plus)", autocomplete: "new-password", minlength: "8" });
+    var inpM = el("input", { "class": "jhc-in", type: "password", name: "new-password", placeholder: "Nouveau mot de passe (12 caractères ou plus)", autocomplete: "new-password", minlength: "12" });
     var err = el("div", { "class": "jhc-err" });
     var btn = el("button", { "class": "jhc-btn", type: "submit", texte: libelle });
     form.addEventListener("submit", function (e) {
       e.preventDefault();
-      if (inpM.value.length < 8) { err.style.color = ""; err.textContent = "8 caractères ou plus."; return; }
+      if (inpM.value.length < 12) { err.style.color = ""; err.textContent = "12 caractères ou plus."; return; }
       btn.disabled = true; err.style.color = ""; err.textContent = "";
       sb.auth.updateUser({ password: inpM.value }).then(function (r) {
         btn.disabled = false;
@@ -142,7 +142,7 @@
         courriel = inp.value.trim().toLowerCase();
         if (!courrielValide(courriel)) { err.textContent = "Entrez une adresse courriel valide."; return; }
         btn.disabled = true; err.textContent = "";
-        sb.auth.signInWithOtp({ email: courriel, options: { shouldCreateUser: true, emailRedirectTo: APP_URL } }).then(function (r) {
+        sb.auth.signInWithOtp({ email: courriel, options: { shouldCreateUser: false, emailRedirectTo: APP_URL } }).then(function (r) {
           btn.disabled = false;
           if (r.error) { err.textContent = traduireErreur(r.error); return; }
           etapeCode();
@@ -205,7 +205,7 @@
     if (/invalid_credentials|invalid login/i.test(t)) return "Courriel ou mot de passe incorrect. Pas encore de mot de passe ? Touchez « Recevoir un code » plus bas.";
     if (/email_not_confirmed|not confirmed/i.test(t)) return "Première connexion : touchez « Recevoir un code » plus bas pour activer votre accès.";
     if (/same_password|different from the old/i.test(t)) return "C'est déjà votre mot de passe.";
-    if (/weak_password|should be at least/i.test(t)) return "Mot de passe trop faible : 8 caractères ou plus.";
+    if (/weak_password|should be at least/i.test(t)) return "Mot de passe trop faible ou déjà divulgué sur Internet : choisissez-en un autre de 12 caractères ou plus.";
     if (/not_authorized|not authorized/i.test(t)) return "Les courriels de connexion ne sont pas encore activés pour cette adresse. Avisez la personne qui vous a invité.";
     if (/rate|429/i.test(t)) return "Trop de demandes. Attendez quelques minutes et réessayez.";
     if (/expired|invalid/i.test(t)) return "Ce code est invalide ou expiré. Demandez-en un nouveau.";
@@ -637,6 +637,85 @@
     ].forEach(function (c) { boite.appendChild(typeof c === "string" ? document.createTextNode(c) : c); });
   }
 
+  /* ---------- v8 : double authentification (application d'authentification, code à 6 chiffres) ----------
+     Obligatoire pour tout le monde : la base refuse les données tant que la session n'est pas « aal2 ».
+     1re fois : code QR à numériser (Authentificateur Google ou Microsoft, 1Password, app Mots de passe d'Apple…).
+     Ensuite : code à 6 chiffres à chaque nouvelle connexion. */
+  function deuxFacteurs(voile, session, suite) {
+    var boite = voile.querySelector(".b");
+    function monter(enfants) {
+      boite.innerHTML = "";
+      enfants.forEach(function (c) { if (c) boite.appendChild(typeof c === "string" ? document.createTextNode(c) : c); });
+    }
+    function boutonQuitter() {
+      return el("button", { "class": "jhc-btn sec", style: "margin-top:8px", texte: "Me déconnecter",
+        onclick: function () { sb.auth.signOut().then(function () { location.reload(); }); } });
+    }
+    function echec(e) {
+      monter([el("h1", { texte: "Double authentification" }),
+        el("p", { texte: "Vérification impossible : " + ((e && (e.message || e.code)) || e) + ". Réessayez dans un instant." }),
+        el("button", { "class": "jhc-btn", texte: "Réessayer", onclick: function () { location.reload(); } }), " ", boutonQuitter()]);
+    }
+    function fini() {
+      sb.auth.getSession().then(function (r) { suite((r.data && r.data.session) || session); }, echec);
+    }
+    function champCode(factorId, libelle, ecran) {
+      var inp = el("input", { "class": "jhc-in", inputmode: "numeric", pattern: "[0-9]*", maxlength: "6", placeholder: "Code à 6 chiffres", autocomplete: "one-time-code", style: "font-size:22px;letter-spacing:6px;text-align:center" });
+      var err = el("div", { "class": "jhc-err" });
+      var btn = el("button", { "class": "jhc-btn", texte: libelle });
+      function verifier() {
+        var code = inp.value.replace(/\D/g, "");
+        if (code.length !== 6) { err.textContent = "Entrez les 6 chiffres affichés dans l'application."; return; }
+        btn.disabled = true; err.textContent = "";
+        sb.auth.mfa.challengeAndVerify({ factorId: factorId, code: code }).then(function (r) {
+          btn.disabled = false;
+          if (r.error) { inp.value = ""; err.textContent = /invalid|expired/i.test(r.error.message || "") ? "Code incorrect ou expiré. Entrez le code affiché maintenant." : traduireErreur(r.error); return; }
+          fini();
+        }, function (e) { btn.disabled = false; err.textContent = traduireErreur(e); });
+      }
+      btn.addEventListener("click", verifier);
+      inp.addEventListener("keydown", function (e) { if (e.key === "Enter") verifier(); });
+      inp.addEventListener("input", function () { if (inp.value.replace(/\D/g, "").length === 6) verifier(); });
+      monter(ecran.concat([inp, err, btn, " ", boutonQuitter()]));
+      setTimeout(function () { inp.focus(); }, 50);
+    }
+    function inscrire(anciens) {
+      // Retirer les inscriptions commencées mais jamais confirmées, sinon Supabase refuse d'en créer une autre.
+      Promise.all(anciens.map(function (f) { return sb.auth.mfa.unenroll({ factorId: f.id }); })).then(function () {
+        return sb.auth.mfa.enroll({ factorType: "totp", friendlyName: "Banque d'idées " + new Date().toISOString().slice(0, 16) });
+      }).then(function (r) {
+        if (r.error) return echec(r.error);
+        var t = r.data.totp || {};
+        var img = el("img", { alt: "Code QR à numériser", style: "display:block;width:200px;height:200px;margin:0 auto 10px;background:#fff" });
+        img.src = t.qr_code;
+        var lien = el("a", { href: t.uri, style: "display:block;text-align:center;color:#1a3a5c;font-weight:600;font-size:13px;margin:0 0 8px", texte: "Sur ce téléphone : ajouter directement à l'application" });
+        var cle = el("p", { style: "font-size:12px;text-align:center;word-break:break-all;margin:0 0 12px" }, ["Ou entrez cette clé à la main : ", el("code", { texte: t.secret || "" })]);
+        champCode(r.data.id, "Activer la double authentification", [
+          el("h1", { texte: "Activez la double authentification" }),
+          el("p", { texte: "Pour protéger vos idées, chaque connexion demande maintenant un code de votre téléphone. Numérisez ce code QR avec une application d'authentification (Google Authenticator, Microsoft Authenticator, 1Password ou l'app Mots de passe de l'iPhone), puis entrez le code à 6 chiffres qu'elle affiche." }),
+          img, lien, cle
+        ]);
+      }, echec);
+    }
+    sb.auth.mfa.getAuthenticatorAssuranceLevel().then(function (r) {
+      if (r.error) return echec(r.error);
+      if (r.data.currentLevel === "aal2") return suite(session);
+      return sb.auth.mfa.listFactors().then(function (f) {
+        if (f.error) return echec(f.error);
+        var tous = (f.data && f.data.all) || [];
+        var actif = tous.filter(function (x) { return x.factor_type === "totp" && x.status === "verified"; })[0];
+        if (actif) {
+          champCode(actif.id, "Me connecter", [
+            el("h1", { texte: "Code de vérification" }),
+            el("p", { texte: "Ouvrez votre application d'authentification et entrez le code à 6 chiffres de « Banque d'idées »." })
+          ]);
+        } else {
+          inscrire(tous.filter(function (x) { return x.factor_type === "totp" && x.status !== "verified"; }));
+        }
+      });
+    }, echec);
+  }
+
   /* ---------- démarrage ---------- */
   function apresConnexion(session, voile) {
     moi = session.user;
@@ -675,6 +754,11 @@
       if (parti || !session) return;
       parti = true;
       if (location.hash && /access_token|error/.test(location.hash)) history.replaceState(null, "", APP_URL);
+      var b = voile.querySelector(".b");
+      b.innerHTML = "";
+      deuxFacteurs(voile, session, suiteEssai);
+    }
+    function suiteEssai(session) {
       var b = voile.querySelector(".b");
       b.innerHTML = "";
       if (viaCode) {
